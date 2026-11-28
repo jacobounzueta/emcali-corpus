@@ -62,6 +62,13 @@ export const CaliMapPanel: React.FC<CaliMapPanelProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const onSelectHotspotRef = useRef(onSelectHotspotForDispatch);
+  const lastSignatureRef = useRef<string>("");
+  const openPopupKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    onSelectHotspotRef.current = onSelectHotspotForDispatch;
+  }, [onSelectHotspotForDispatch]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -87,10 +94,18 @@ export const CaliMapPanel: React.FC<CaliMapPanelProps> = ({
   useEffect(() => {
     const group = layerGroupRef.current;
     if (!group) return;
+
+    const signature = JSON.stringify({ maintenances, hotspots, isManager });
+    if (signature === lastSignatureRef.current) return;
+    lastSignatureRef.current = signature;
+
+    const previouslyOpenKey = openPopupKeyRef.current;
     group.clearLayers();
+    let markerToReopen: L.CircleMarker | null = null;
 
     // Capa 1: Mantenimientos Oficiales (Scraping EMCALI + Gestión)
     maintenances.forEach((m) => {
+      const popupKey = `m:${m.mantenimiento_id}`;
       const color = SERVICE_COLORS[m.servicio] || "#003B71";
       const marker = L.circleMarker([m.lat, m.lng], {
         radius: 9,
@@ -111,11 +126,19 @@ export const CaliMapPanel: React.FC<CaliMapPanelProps> = ({
           <div style="margin-top:4px;font-size:10px;color:#64748b;">Fuente: ${m.fuente} · ID: ${m.mantenimiento_id}</div>
         </div>`
       );
+      marker.on("popupopen", () => {
+        openPopupKeyRef.current = popupKey;
+      });
+      marker.on("popupclose", () => {
+        if (openPopupKeyRef.current === popupKey) openPopupKeyRef.current = null;
+      });
       marker.addTo(group);
+      if (previouslyOpenKey === popupKey) markerToReopen = marker;
     });
 
     // Capa 2: Hotspots de Fallas Ciudadanas (Banderas para asignación de brigadas)
     hotspots.forEach((h) => {
+      const popupKey = `h:${h.barrio}|${h.servicio}`;
       const color = HOTSPOT_COLORS[h.severity] || "#dc2626";
       const radius = Math.min(24, 11 + h.report_count * 3);
       const ring = L.circleMarker([h.lat, h.lng], {
@@ -143,12 +166,23 @@ export const CaliMapPanel: React.FC<CaliMapPanelProps> = ({
           </div>
         </div>`
       );
-      if (isManager && onSelectHotspotForDispatch) {
-        ring.on("click", () => onSelectHotspotForDispatch(h));
+      ring.on("popupopen", () => {
+        openPopupKeyRef.current = popupKey;
+      });
+      ring.on("popupclose", () => {
+        if (openPopupKeyRef.current === popupKey) openPopupKeyRef.current = null;
+      });
+      if (isManager) {
+        ring.on("click", () => onSelectHotspotRef.current?.(h));
       }
       ring.addTo(group);
+      if (previouslyOpenKey === popupKey) markerToReopen = ring;
     });
-  }, [maintenances, hotspots, isManager, onSelectHotspotForDispatch]);
+
+    if (markerToReopen) {
+      (markerToReopen as L.CircleMarker).openPopup();
+    }
+  }, [maintenances, hotspots, isManager]);
 
   return (
     <div className="space-y-2">
